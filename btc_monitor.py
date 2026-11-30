@@ -63,16 +63,19 @@ def calc_ma(closes, period=120):
     return sum(closes[-period:]) / period
 
 def send_telegram(token, chat_id, text):
+    """전송 성공 시 True. 실패하면 False를 돌려줘 다음 실행에서 다시 보내게 한다."""
     if not token or not chat_id:
         print("텔레그램 토큰/챗ID 없음")
-        return
+        return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     payload = {"chat_id": chat_id, "text": text}
     try:
         r = requests.post(url, json=payload, timeout=15)
         print(f"텔레그램 전송: {r.status_code} {r.text[:200]}")
+        return r.ok
     except Exception as e:
         print(f"텔레그램 전송 실패: {e}")
+        return False
 
 def load_state():
     if os.path.exists(STATE_FILE):
@@ -101,6 +104,8 @@ def main():
 
     yesterday_close = closes[-2]
     yesterday_time = datetime.fromtimestamp(times[-2]/1000, tz=timezone.utc).strftime("%Y-%m-%d")
+    # 오늘 일봉 날짜(UTC). 일봉은 UTC 00:00 = KST 09:00에 바뀐다. '하루 1번' 기준으로 쓴다.
+    today = datetime.fromtimestamp(times[-1]/1000, tz=timezone.utc).strftime("%Y-%m-%d")
     ma120_yesterday = calc_ma(closes[:-1], 120)
     current_price = closes[-1]
 
@@ -115,28 +120,62 @@ def main():
 
     state = load_state()
     last_distance = state.get("last_distance")
+    last_position = state.get("position")
+    if last_position is None and last_distance is not None:
+        # 예전 state.json(position 없음) 호환
+        last_position = "below" if last_distance < 0 else "above"
+    below_alert_date = state.get("below_alert_date")
 
-    if yesterday_close < ma120_yesterday:
-        msg = f"💥 BTC 120MA 이탈 확정\n어제({yesterday_time}) 종가 ${yesterday_close:,.2f} < 120MA ${ma120_yesterday:,.2f} ({((yesterday_close-ma120_yesterday)/ma120_yesterday*100):+.2f}%)\n현재가 ${current_price:,.2f}"
-        send_telegram(token, chat_id, msg)
-    elif current_price < ma120_yesterday:
-        msg = f"🚨 BTC 120MA 하회 중\n현재가 ${current_price:,.2f} < 120MA ${ma120_yesterday:,.2f} ({distance:+.2f}%)"
-        send_telegram(token, chat_id, msg)
-    elif distance <= 5.0:
-        if last_distance is None or last_distance > 5.0:
-            msg = f"⚠️ BTC 120MA 근접\n현재가 ${current_price:,.2f}, 120MA ${ma120_yesterday:,.2f} ({distance:+.2f}%) - 5% 이내 진입"
-            send_telegram(token, chat_id, msg)
+    saved_distance = distance
+    position = "below" if current_price < ma120_yesterday else "above"
+    print(f"위치: 이전={last_position} → 현재={position} / 오늘 하회 알림 발송일={below_alert_date}")
+
+    if position == "below":
+        # 120MA 아래: 하루(UTC 일봉 기준) 1번만 알림
+        if below_alert_date == today:
+            print("오늘 이미 하회 알림 보냄 - 중복 방지")
         else:
-            print("이미 근접 알림 보낸 상태 - 중복 방지")
+            if yesterday_close < ma120_yesterday:
+                head = (f"💥 BTC 120MA 이탈 확정\n"
+                        f"어제({yesterday_time}) 종가 ${yesterday_close:,.2f} < 120MA ${ma120_yesterday:,.2f} "
+                        f"({((yesterday_close-ma120_yesterday)/ma120_yesterday*100):+.2f}%)\n")
+            else:
+                head = "🚨 BTC 120MA 하회 중\n"
+            msg = (head +
+                   f"현재가 ${current_price:,.2f} / 120MA ${ma120_yesterday:,.2f} ({distance:+.2f}%)\n"
+                   f"※ 오늘은 추가 알림 없음. 4시간마다 감시하다가 120MA 돌파 시 바로 알림")
+            if send_telegram(token, chat_id, msg):
+                below_alert_date = today
     else:
-        if force_notify:
+        if last_position == "below":
+            # 120MA 아래 → 위로 올라옴: 매번(상태가 바뀔 때마다) 즉시 알림
+            msg = (f"🚀 BTC 120MA 상향 돌파!\n"
+                   f"현재가 ${current_price:,.2f} > 120MA ${ma120_yesterday:,.2f} ({distance:+.2f}%)\n"
+                   f"120MA 아래에 있다가 위로 올라온 것이 감지되었습니다.")
+            if not send_telegram(token, chat_id, msg):
+                # 전송 실패 시 다음 실행에서 돌파 알림을 다시 시도하도록 이전 위치 유지
+                position = "below"
+        elif distance <= 5.0:
+            if last_distance is None or last_distance > 5.0:
+                msg = f"⚠️ BTC 120MA 근접\n현재가 ${current_price:,.2f}, 120MA ${ma120_yesterday:,.2f} ({distance:+.2f}%) - 5% 이내 진입"
+                if not send_telegram(token, chat_id, msg):
+                    # 전송 실패 시 다음 실행에서 근접 알림을 다시 시도
+                    saved_distance = None
+            else:
+                print("이미 근접 알림 보낸 상태 - 중복 방지")
+        elif force_notify:
             msg = f"✅ BTC 일일 리포트 ({yesterday_time})\n어제 종가: ${yesterday_close:,.2f}\n120MA: ${ma120_yesterday:,.2f}\n현재가: ${current_price:,.2f}\n괴리: {distance:+.2f}%\n상태: 안정 구간 - 문제 없음"
             print("일일 리포트 발송 시도")
             send_telegram(token, chat_id, msg)
         else:
             print(f"안정 구간 (괴리 {distance:+.2f}% > 5%) - 알림 없음")
 
-    save_state({"last_distance": distance, "last_check_utc": datetime.now(timezone.utc).isoformat()})
+    save_state({
+        "last_distance": saved_distance,
+        "position": position,
+        "below_alert_date": below_alert_date,
+        "last_check_utc": datetime.now(timezone.utc).isoformat(),
+    })
     print("=== 종료 ===")
 
 if __name__ == "__main__":
