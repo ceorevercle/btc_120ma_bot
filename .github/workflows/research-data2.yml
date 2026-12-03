@@ -1,0 +1,23 @@
+name: Research data fetch 2
+on:
+  push:
+    branches: [data-fetch]
+    paths: ['research_data/fetch2.py', '.github/workflows/research-data2.yml']
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - run: python research_data/fetch2.py
+      - run: |
+          git config user.name "data-bot"
+          git config user.email "bot@github.com"
+          git add research_data/u2
+          git commit -m "research data u2 [skip ci]" && git push
