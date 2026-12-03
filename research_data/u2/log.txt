@@ -1,0 +1,28 @@
+cmc rows 148800
+binance symbols 3767
+wanted pairs 992
+done 0 405
+done 50 68103
+done 100 143576
+done 150 208812
+done 200 278831
+done 250 355718
+done 300 439160
+list fail FXSBTC ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))
+done 350 515637
+done 400 582443
+done 450 660800
+done 500 740802
+done 550 801514
+done 600 867315
+done 650 943288
+done 700 1008120
+done 750 1073582
+done 800 1145905
+list fail TRBBTC ConnectionError(ProtocolError('Connection aborted.', RemoteDisconnected('Remote end closed connection without response')))
+done 850 1216266
+done 900 1278340
+done 950 1343401
+binance rows 1419385
+upbit_markets.json ok
+binance_exinfo.json ok
